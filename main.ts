@@ -1,48 +1,51 @@
-// Slow trend core plus deep-dip lots on Coinbase Wrapped BTC, 1-minute
-// bars, $1,000 of paper USDC, over one full day.
+// Dip-dominant mean reversion plus a small trend core on Coinbase
+// Wrapped BTC, 1-minute bars, $1,000 of paper USDC, over one full day.
 //
 // The race is ranked on plain net PnL over 24 unseen hours; it only asks
 // for at least one trade and a max drawdown under 25%, and the dev gate
 // asks for a positive net PnL on the frozen dev day after all costs. A
-// full-size round trip costs about 26bps in fees, slippage and impact, so
-// this bot trades rarely and only on signals much larger than that:
+// full-size round trip costs about 26bps in fees, slippage and impact.
 //
-//   - Trend core: an 8-hour EMA (480 bars) with a 20bps hysteresis band.
-//     The core is 65% of equity, bought when the close crosses above
-//     EMA480 + 20bps and sold when it falls below EMA480 - 20bps. The wide
-//     band and slow mean keep 1-minute noise from flipping the book: an
-//     earlier fast version (EMA120, 10bps band) churned 37 trades on the
-//     dev day and paid its edge away in fees.
-//   - Dip lots: when the close sits 100bps or more below EMA480, the day
-//     has stretched far from its own mean; buy a 10%-of-equity lot, up to
-//     three lots and 95% total weight. Each lot is sold at +80bps over its
-//     entry. On the dev day this is what earns: the midday slide ran more
-//     than 300bps under the mean and the evening recovery paid the lots.
-//   - Drawdown brake: equity 12% under its peak cuts the book to 25%
-//     weight; 18% under flattens it, and the bot stays out until price
-//     reclaims EMA480 for 30 straight bars. The brakes bite well before
-//     the 25% guardrail cliff.
-//   - A 15-bar cooldown follows every order, take-profit sales included,
+// This build follows the shape that won the 4-hour race on 2026-11-29:
+// the top five there were all dip buyers, the winner traded the minimum
+// and kept drawdown under 1%, while a 65%-weight trend core (this bot's
+// own ancestor) lost money in the live window after shining on an
+// uptrend dev day. So the core shrinks to a 30% participation sleeve and
+// the dip ladder does the work:
+//
+//   - Trend core: an 8-hour EMA (480 bars) with a 20bps hysteresis band,
+//     30% of equity, bought above EMA480 + 20bps and sold below
+//     EMA480 - 20bps. It keeps the bot on the right side of a real trend
+//     without letting one bad day ride a full-size book down.
+//   - Dip ladder: as the close stretches under EMA480, buy rungs at
+//     70 / 120 / 180 / 250bps below the mean, 12 / 12 / 10 / 10% of
+//     equity, at most 85% total weight. Each lot is sold at +90bps over
+//     its entry. Mean reversion pays in both directions of weather; the
+//     ladder sizes into stress instead of guessing one bottom.
+//   - Drawdown brake, tightened to the winners' scale: equity 5% under
+//     its peak cuts the book to 15% weight; 9% under flattens it, and
+//     the bot stays out until price reclaims EMA480 for 30 straight
+//     bars. Both bite far before the 25% guardrail cliff.
+//   - A 10-bar cooldown follows every order, take-profit sales included,
 //     so a signal cannot re-fire while its own fill is still settling.
-//   - No trailing stop: the 4-hour ancestor of this design learned that
-//     trails fire at the bottom of recoverable dips. Exits are the trend
-//     band, the lot targets and the brake, nothing else.
+//   - No trailing stop: trails fire at the bottom of recoverable dips.
+//     Exits are the trend band, the lot targets and the brake.
 import { runBars, type BarsState, type Batch, type OrderInput } from './vendor/makefun-bars.ts';
 
 const SYMBOL = 'CBBTC';
 const EMA_N = 480;
 const BAND_BPS = 20;
-const CORE_WEIGHT = 0.65;
-const MAX_WEIGHT = 0.95;
-const DIP_BPS = 100;
-const LOT_WEIGHT = 0.10;
-const MAX_LOTS = 3;
-const LOT_TP_BPS = 80;
-const DD_CUT = 0.12;
-const DD_CUT_TARGET = 0.25;
-const DD_FLAT = 0.18;
+const CORE_WEIGHT = 0.30;
+const MAX_WEIGHT = 0.85;
+const DIP_RUNGS_BPS = [70, 120, 180, 250];
+const DIP_RUNG_WEIGHTS = [0.12, 0.12, 0.10, 0.10];
+const MAX_LOTS = 4;
+const LOT_TP_BPS = 90;
+const DD_CUT = 0.05;
+const DD_CUT_TARGET = 0.15;
+const DD_FLAT = 0.09;
 const RECLAIM_BARS = 30;
-const COOLDOWN_BARS = 15;
+const COOLDOWN_BARS = 10;
 const MAX_SLIPPAGE_BPS = 10_000;
 
 interface Lot { qty: bigint; entry: bigint }
@@ -147,11 +150,13 @@ await runBars({
       if (acted) coreIn = false;
     }
 
-    // Deep-dip lots: price stretched far under its own 8-hour mean.
+    // Dip ladder: the deeper the stretch under the mean, the more rungs
+    // have fired; each rung buys once, sized by the rung table.
     const dipBps = ema === 0n ? 0 : Number(((ema - price) * 10000n) / ema);
     const weight = equity === 0n ? 0 : Number(posVal) / Number(equity);
-    if (dipBps >= DIP_BPS && lots.length < MAX_LOTS && weight < MAX_WEIGHT - LOT_WEIGHT / 2) {
-      const notional = (equity * BigInt(Math.round(LOT_WEIGHT * 1000))) / 1000n;
+    const rung = lots.length;
+    if (rung < MAX_LOTS && dipBps >= DIP_RUNGS_BPS[rung] && weight < MAX_WEIGHT - DIP_RUNG_WEIGHTS[rung] / 2) {
+      const notional = (equity * BigInt(Math.round(DIP_RUNG_WEIGHTS[rung] * 1000))) / 1000n;
       buy(notional);
       if (acted) lots.push({ qty: (notional * 10_000_000n) / price, entry: price });
     }
