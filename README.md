@@ -8,12 +8,14 @@ An entry for the make.fun bounty [BTC Race 24h](https://make.fun/bounty/btc-race
 
 ## The strategy
 
-The race is ranked on plain net PnL over one unseen day, with two guardrails: at least one trade, and a maximum drawdown of 25%. So the bot's whole job is to be long while the trend is up, add on dips, and never ride a collapse into the drawdown bar.
+The race is ranked on plain net PnL over one unseen day, with two guardrails: at least one trade, and a maximum drawdown of 25%. A full-size round trip costs about 26bps in fees, slippage and impact, so the bot trades rarely and only on signals much larger than that.
 
-- **Trend core** — 65% of equity long while the close holds at or above EMA120. Below the slow EMA the bot holds cash, not hope.
-- **Dip lots** — when the close stretches 25bps under EMA30 while the slow trend is intact, an 8%-of-equity lot is added, up to 95% total weight. Lots sell at +45bps over entry or on a trend break.
-- **Drawdown brake** — equity 12% under its peak cuts the book to 25% weight; 18% under flattens it, and the bot stays out until price reclaims EMA120 for 30 straight bars. The brakes bite well before the 25% cliff.
-- **No trailing stop** — the 4-hour ancestor of this design learned that trails fire at the bottom of recoverable dips; exits here are trend breaks and the brake, never a trail.
+- **Trend core** — an 8-hour EMA (480 bars) with a 20bps hysteresis band: 65% of equity long above the band, cash below it. The wide band keeps 1-minute noise from flipping the book; a faster first version churned 37 trades on the dev day and paid its edge away in fees.
+- **Dip lots** — when the close stretches 100bps or more below the 8-hour mean, a 10%-of-equity lot is added (up to three lots, 95% total weight), each sold at +80bps over its entry. On the dev day the midday slide ran more than 300bps under the mean and the evening recovery paid the lots.
+- **Drawdown brake** — equity 12% under its peak cuts the book to 25% weight; 18% under flattens it, well before the 25% cliff.
+- **No trailing stop** — the 4-hour ancestor of this design learned that trails fire at the bottom of recoverable dips; exits here are the trend band, the lot targets and the brake.
+
+Dev window result (official kit grade): net PnL **+$8.67**, 16 trades, max drawdown 0.63%.
 
 ## Layout
 
